@@ -63,3 +63,13 @@ The workflow does not reuse previously committed video URLs as a success path. I
 Homepage cards do not always expose item-level publication timestamps. When no parseable timestamps are present, the scraper records the current homepage `Top Headlines` block at fetch time and notes that behavior in `data/latest.json`.
 
 Arab News' all-site RSS and Google News XML can lag behind the live site. The recent 24 hour output therefore treats feeds as candidate sources only and verifies publication timestamps from article pages before including an item.
+
+## Daily MENA intake for GateX
+
+The independent [MENA RSS workflow](.github/workflows/mena-newsfeed.yml) runs on a GitHub-hosted Linux runner at 22:17 UTC (06:17 in Beijing on the next date) and supports a manual main-branch run. It does not depend on the Arab News browser runner. A push to a matching development branch tests collection without sending data.
+
+[The registry](config/mena-feeds.json) contains 68 RSS channels and one Atom feed. Keep IDs and publisher origins aligned with the GateX receiver. The collector reads the current feed window, retains up to 15 distinct items per channel from the previous 36 hours, and removes tracking links and duplicates. A short feed window may omit stories published between checks. It stores publisher links, bounded excerpts and image metadata only. Partial failures are reported per ID. Fewer than 23 healthy feeds, 20 stories or five active English feeds stops delivery.
+
+Only the delivery step receives the dedicated MENA_IMPORT_TOKEN. A successful run checks the saved generation and counts via an authenticated readback. Timeouts trigger a read before a retry. The public repository does not contain snapshots. GateX stages all languages privately, selects topical headlines for the monitor, and uses eligible English records in its next fixed daily edition. Its existing Chinese publication review and digest schedules remain independent.
+
+Run the offline fixtures with Python 3.12 using `python3 -B -m unittest discover -s test -p 'test_*_mena.py'`.

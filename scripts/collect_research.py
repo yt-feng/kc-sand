@@ -138,16 +138,16 @@ def parse_page(module, url, fetch):
     return article
 
 
-def store_article(parent, url, article, fetch):
+def store_article(root, collection, url, article, fetch):
     text = article["text"].strip()
     full = len(text) >= 500 and not article.get("external")
     stem = re.sub(r"[^a-z0-9-]+", "-", urlsplit(url).path.strip("/").split("/")[-1].lower())
     name = f"{article['date']}-{stem[:55]}-{hashlib.sha256(url.encode()).hexdigest()[:10]}"
-    folder = parent / name
+    folder = root / collection / name
     folder.mkdir(parents=True)
     pdfs, errors = write_pdfs(folder, article["pdfs"], fetch)
     item = {key: article[key] for key in ("date", "kind", "title", "authors")}
-    item.update(url=url, folder=folder.relative_to(parent.parent).as_posix(), html_chars=len(text),
+    item.update(url=url, folder=folder.relative_to(root).as_posix(), html_chars=len(text),
                 html_status="body" if full else "excerpt" if text else "unavailable",
                 pdfs=pdfs, pdf_links=article["pdfs"], pdf_errors=errors,
                 external_url=article.get("external_url", ""))
@@ -186,7 +186,7 @@ def collect(name, root, today, since, *, fetch=None, verify=False):
             if published < since:
                 status["outside_window"] += 1
                 continue
-            item = store_article(root / name, url, article, fetch)
+            item = store_article(root, name, url, article, fetch)
             status["items"].append(item)
             if item["pdf_errors"]:
                 errors.append("pdf_download")
@@ -199,7 +199,7 @@ def collect(name, root, today, since, *, fetch=None, verify=False):
         try:
             url = CONTROLS[name]
             control = parse_page(module, url, fetch)
-            sample = store_article(root / "controls" / name, url, control, fetch)
+            sample = store_article(root, Path("controls") / name, url, control, fetch)
             status["pdf_check"] = len(sample["pdfs"])
             status["control"] = sample
             if not sample["pdfs"]:
@@ -256,6 +256,19 @@ def write_reports(root, results, today, since):
     (root / "index.md").write_text("\n".join(lines) + "\n")
     (root / "index.json").write_text(json.dumps(dict(start=str(since), end=str(today), sources=results),
                                               indent=2, ensure_ascii=False) + "\n")
+    for result in results:
+        records = result["items"] + ([result["control"]] if "control" in result else [])
+        for item in records:
+            folder = root / item["folder"]
+            expected = ["metadata.json"]
+            if item["html_status"] != "unavailable":
+                expected.append("article.txt" if item["html_status"] == "body" else "excerpt.txt")
+            for pdf in item["pdfs"]:
+                expected.append(pdf["file"])
+                if pdf.get("text"):
+                    expected.append(pdf["text"])
+            if any(not (folder / fn).is_file() for fn in expected):
+                raise Unavailable("broken_archive_reference")
     report = "\n".join(summary + checks) + "\n"
     print(report)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

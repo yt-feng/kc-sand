@@ -80,3 +80,24 @@ class CollectionTest(TestCase):
             result = self.collect(lambda _: b"<h1>Older</h1><time datetime='2026-11-01'></time>")
         self.assertEqual(result["errors"], [])
         self.assertEqual(result["outside_window"], 1)
+
+    def test_historical_pdf_paths_are_root_relative_and_excluded_from_current_items(self):
+        def fake_download(folder, links, fetch):
+            (folder / "original-1.pdf").write_bytes(b"fixture")
+            return [{"file": "original-1.pdf"}], []
+
+        record = dict(date="2024-10-23", title="An older report", kind="report",
+                      authors=[], text="summary", external=True, pdfs=["file"])
+        with patch.object(app.research_agsi, "discover", return_value=[app.CONTROLS["agsi"]]), \
+                patch.object(app, "parse_page", return_value=record), \
+                patch.object(app, "write_pdfs", side_effect=fake_download), \
+                patch.dict(app.os.environ, {"GITHUB_STEP_SUMMARY": ""}), patch("builtins.print"):
+            result = app.collect("agsi", self.root, self.today, self.start, fetch=lambda _: b"", verify=True)
+            self.assertEqual([], result["items"])
+            self.assertTrue(app.write_reports(self.root, [result], self.today, self.start))
+            relative = result["control"]["folder"] + "/original-1.pdf"
+            self.assertTrue(relative.startswith("controls/agsi/"))
+            self.assertIn(relative, (self.root / "index.md").read_text())
+            (self.root / relative).unlink()
+            with self.assertRaisesRegex(app.Unavailable, "broken_archive_reference"):
+                app.write_reports(self.root, [result], self.today, self.start)

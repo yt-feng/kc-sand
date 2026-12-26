@@ -23,13 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts
             test
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Prepare HTML and PDF readers
@@ -61,7 +61,7 @@ jobs:
           test -s index.json
           zip -q -r "$RUNNER_TEMP/research.zip" .
           age -r "$RECIPIENT" -o "$RUNNER_TEMP/research.zip.age" "$RUNNER_TEMP/research.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.encrypt.outcome == 'success' }}
         with:
           name: middle-east-research-${{ github.run_id }}-${{ github.run_attempt }}

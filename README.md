@@ -73,3 +73,29 @@ The independent [MENA RSS workflow](.github/workflows/mena-newsfeed.yml) runs on
 Only the delivery step receives the dedicated MENA_IMPORT_TOKEN. A successful run checks the saved generation and counts via an authenticated readback. Timeouts trigger a read before a retry. The public repository does not contain snapshots. GateX stages all languages privately, selects topical headlines for the monitor, and uses eligible English records in its next fixed daily edition. Its existing Chinese publication review and digest schedules remain independent.
 
 Run the offline fixtures with Python 3.12 using `python3 -B -m unittest discover -s test -p 'test_*_mena.py'`.
+
+## Daily Middle East research
+
+[Middle East research](.github/workflows/middle-east-research.yml) runs on GitHub-hosted Linux at 23:43 UTC (07:43 Beijing time the next day). It is independent of Arab News and the GateX news feed. No machine at home needs to be online.
+
+- [ME Council](https://mecouncil.org/afkar-articles/) covers English Afkār articles and [publications](https://mecouncil.org/publications/).
+- [AGSI](https://agsi.org/analysis/) covers analyses and [research publications](https://agsi.org/media-type/publications/).
+- [US Middle East Institute](https://mei.edu/research-commentary/) covers reports, policy memos, analysis, briefs and commentary. Excerpts for articles published by other outlets are marked separately.
+
+The default window includes the current UTC date and six preceding dates. Daily snapshots overlap so delayed articles and short outages can be recovered. Repeated URLs within a run are collapsed. A manual run can request 1–31 days of available listings. Publisher pagination and candidate limits mean long windows are best effort. Optional historical PDF checks go under `controls/` separately from current results.
+
+The job uses read-only repository permissions. It packages `index.md`, `index.json` and dated folders with metadata, webpage text or excerpts, original publisher PDFs and any text extracted from those PDFs. It saves attachments only when the article offers a qualifying download. Scans can lack extractable text. It does not generate PDFs from HTML. A missing original is normal. A broken listing, unreadable attachment or extraction error fails the job and preserves available partial results.
+
+The repository variable `RESEARCH_AGE_RECIPIENT` holds the public age recipient. Only the encrypted package is uploaded, with 30 days of retention. Keep the matching private identity outside git and back it up securely. The workflow cannot decrypt the archive. To retrieve the newest successful main run with GitHub CLI, Python 3 and age installed, run:
+
+```bash
+bash scripts/download_research.sh
+```
+
+The script accepts an optional numeric run ID for a particular run (including a partial collection). Its defaults are `~/.config/kc-sand/research.agekey` for the local identity and `~/Documents/kc-sand/research/` for the destination. Set `RESEARCH_KEY` or `RESEARCH_DIR` to override these defaults. The script prints the local index path and leaves earlier runs intact.
+
+Offline tests use Python 3.12 with `scripts/research-requirements.txt` installed:
+
+```bash
+python -B -m unittest discover -s test -p 'test_research*.py'
+```

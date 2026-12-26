@@ -35,6 +35,8 @@ def _excerpt(item):
 def _head(item, part):
     code, source, ink, *_ = SOURCES[item["source"]]
     kind = "研究报告" if item["kind"] == "report" else "智库分析"
+    if item.get("historical"):
+        kind = "往期" + kind
     authors = " · ".join(_plain(a) for a in item.get("authors", []) if a.strip())
     byline = escape(authors or source)
     return (
@@ -150,7 +152,7 @@ def render(item, *, max_bytes=MAX_BYTES):
     draft = []
     for n, group in enumerate(groups, 1):
         suffix = f"（{n}/{count}）" if count > 1 else ""
-        prefix = "节选｜" if excerpt else ""
+        prefix = "节选｜" if excerpt else "往期｜" if item.get("historical") else ""
         headline = prefix + _fit(title, 35 - len(prefix) - len(suffix)) + suffix
         body = _head(item, "　" + suffix if suffix else "") + note + "".join(b for _, b in group) + foot
         if len(body) > MAX_CHARS or len(body.encode("utf-8")) > max_bytes:
@@ -274,6 +276,8 @@ def cover(item, path):
     _coast(draw, dark, mid, gold)
     label = "节选" if _excerpt(item) else ("研报" if item["kind"] == "report" else "分析")
     draw.text((705,101), f"{BRAND}　·　中东观察", font=_font(28,True), fill=gold, anchor="mm")
+    if item.get("historical"):
+        label = "往期" + label
     title = _fit(_plain(item["zh_title"]), 35)
     font, lines = _title_lines(title)
     for n, line in enumerate(lines):

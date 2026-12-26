@@ -1,5 +1,6 @@
 """Offline tests only. Feed requests are stubbed in every collection test."""
 
+import gzip
 import io
 import json
 import unittest
@@ -27,6 +28,14 @@ def item(link, date="Fri, 25 Dec 2026 23:00:00 GMT", extra=""):
 
 
 class ParseTests(unittest.TestCase):
+    def test_publishers_with_named_timezone_suffixes(self):
+        for zone, hour in (("EET", "19"), ("EEST", "18"), ("Z", "21")):
+            with self.subTest(zone=zone):
+                body = xml(item("/story", f"Fri, 25 Dec 2026 21:29:36 {zone}"))
+                row, = rss.parse_feed(FEED, body, NOW)
+                self.assertEqual(row["publishedAt"], f"2026-12-25T{hour}:29:36Z")
+        self.assertIsNone(rss.timestamp("Fri, 25 Dec 2026 21:29:36 XYZ"))
+
     def test_newest_first_tracking_dedup_date_boundaries_and_limit(self):
         body = xml(
             item("/too-old", "2026-12-24T11:59:59Z"),
@@ -136,6 +145,26 @@ class CollectionTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, "oversized")):
             opener.return_value.open.return_value = response
             rss.download(FEED["url"])
+
+    def test_gzip_with_or_without_header_and_inflated_size_limit(self):
+        body = xml(item("/story", extra="<description>" + "文" * 400 + "</description>"))
+        wire = gzip.compress(body)
+        for headers in ({"Content-Encoding": "GZip"}, {}):
+            with self.subTest(headers=headers):
+                response = io.BytesIO(wire)
+                response.status = 200
+                response.headers = {**headers, "Content-Length": f"{len(wire)}, {len(wire)}"}
+                self.assertEqual(rss.read_body(response, float("inf")), body)
+                response.seek(0)
+                with (patch.object(rss, "MAX_XML", len(body) - 1),
+                      self.assertRaisesRegex(ValueError, "oversized inflated")):
+                    rss.read_body(response, float("inf"))
+
+    def test_ambiguous_content_length(self):
+        response = io.BytesIO(b"12345")
+        response.status, response.headers = 200, {"Content-Length": "5, 9"}
+        with self.assertRaisesRegex(ValueError, "invalid content length"):
+            rss.read_body(response, float("inf"))
 
 
 if __name__ == "__main__":

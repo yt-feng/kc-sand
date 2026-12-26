@@ -1,6 +1,8 @@
 """Build a bounded GateX intake snapshot from the configured publisher feeds."""
 
 import argparse
+import gzip
+import io
 import json
 import re
 import sys
@@ -24,6 +26,11 @@ MAX_OUTPUT = 2_000_000
 MAX_AGE = timedelta(hours=36)
 TRACKING = re.compile(r"^(utm_|mc_(?:cid|eid)$|fbclid$|gclid$|msclkid$|igshid$)", re.I)
 IMAGE_FILE = re.compile(r"\.(?:jpe?g|webp|avif|png|gif)(?:[?#]|$)", re.I)
+ZONE_OFFSETS = {"EET": "+0200", "EEST": "+0300", "Z": "+0000"}
+
+
+class FeedError(ValueError):
+    """Fixed diagnostics only. Never include a URL or publisher response."""
 
 
 def iso(value):
@@ -31,6 +38,8 @@ def iso(value):
 
 
 def timestamp(value):
+    # Wamda uses Eastern European time and Hürriyet uses a standalone Z.
+    value = re.sub(r"\s+(EET|EEST|Z)$", lambda m: " " + ZONE_OFFSETS[m[1].upper()], value, flags=re.I)
     for parse in (datetime.fromisoformat, parsedate_to_datetime):
         try:
             dt = parse(value)
@@ -70,13 +79,47 @@ class PublisherRedirect(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not safe_link(newurl, req.full_url):
-            raise ValueError("unexpected redirect")
+            raise FeedError("unexpected redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def read_body(response, deadline):
+    # Bound the wire bytes and the inflated XML separately. Some upstream
+    # servers compress even when the client only advertises identity.
+    if response.status != 200:
+        raise FeedError("unexpected HTTP status")
+    lengths = {s.strip() for s in response.headers.get("Content-Length", "").split(",")}
+    if lengths != {""}:
+        length = next(iter(lengths))
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,15}", length):
+            raise FeedError("invalid content length")
+        if int(length) > MAX_XML:
+            raise FeedError("oversized response")
+    body = bytearray()
+    while len(body) <= MAX_XML:
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        chunk = response.read1(min(65536, MAX_XML + 1 - len(body)))
+        if not chunk:
+            break
+        body.extend(chunk)
+    if len(body) > MAX_XML:
+        raise FeedError("oversized response")
+    encoding = response.headers.get("Content-Encoding", "identity").lower().strip()
+    if encoding in ("gzip", "x-gzip") or body.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=io.BytesIO(body), mode="rb") as compressed:
+            body = compressed.read(MAX_XML + 1)
+        if len(body) > MAX_XML:
+            raise FeedError("oversized inflated feed")
+    elif encoding not in ("", "identity"):
+        raise FeedError("unsupported content encoding")
+    return bytes(body)
 
 
 def download(url):
     request = Request(url, headers={
         "User-Agent": "GateX-Newsfeed/1.0",
+        "Accept-Encoding": "gzip, identity",
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1",
     })
     opener = build_opener(PublisherRedirect())
@@ -84,17 +127,7 @@ def download(url):
         try:
             deadline = time.monotonic() + 20
             with opener.open(request, timeout=10) as response:
-                if response.status != 200 or int(response.headers.get("Content-Length", 0)) > MAX_XML:
-                    raise ValueError("invalid response")
-                body = bytearray()
-                while len(body) <= MAX_XML:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError
-                    chunk = response.read1(min(65536, MAX_XML + 1 - len(body)))
-                    if not chunk:
-                        return bytes(body)
-                    body.extend(chunk)
-                raise ValueError("oversized response")
+                return read_body(response, deadline)
         except HTTPError as exc:
             exc.close()
             if attempt or exc.code not in (408, 500, 502, 503, 504):
@@ -194,17 +227,17 @@ def story_metadata(entry, url):
 
 def parse_feed(feed, body, now):
     if len(body) > MAX_XML:
-        raise ValueError("oversized feed")
+        raise FeedError("oversized feed")
     xml = body.decode("utf-8-sig").strip()
     if "\0" in xml or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
-        raise ValueError("unsupported XML")
+        raise FeedError("unsupported XML")
     root = ET.fromstring(xml)
     if tag(root) == "rss" and first(root, "channel") is not None:
         entries = [e for e in first(root, "channel") if tag(e) == "item"]
     elif tag(root) == "feed":
         entries = [e for e in root if tag(e) == "entry"]
     else:
-        raise ValueError("expected RSS or Atom")
+        raise FeedError("expected RSS or Atom")
     candidates = []
     recognized = False
     for entry in entries:
@@ -224,7 +257,7 @@ def parse_feed(feed, body, now):
         if now - date <= MAX_AGE:
             candidates.append((date, title, url, entry))
     if not recognized:
-        raise ValueError("no dated publisher items")
+        raise FeedError("no dated publisher items")
     items = []
     seen = set()
     for date, title, url, entry in sorted(candidates, key=lambda candidate: candidate[0], reverse=True):
@@ -253,7 +286,10 @@ def collect(feeds, now):
             return parse_feed(feed, download(feed["url"]), now)
         except Exception as exc:
             # A single malformed publisher must not stop the other feeds.
-            print(f'{feed["id"]}: {type(exc).__name__}', file=sys.stderr)
+            reason = str(exc) if isinstance(exc, FeedError) else type(exc).__name__
+            if isinstance(exc, HTTPError):
+                reason = f"HTTP {exc.code}"
+            print(f'{feed["id"]}: {reason}', file=sys.stderr)
             return None
 
     statuses, candidates = [], []

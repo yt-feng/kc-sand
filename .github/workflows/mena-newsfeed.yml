@@ -1,0 +1,45 @@
+name: MENA RSS to GateX Newsfeed
+
+on:
+  schedule:
+    # 06:17 Beijing time. GateX freezes its daily edition at 08:00.
+    - cron: '17 22 * * *'
+  workflow_dispatch:
+  push:
+    branches: ['codex/mena-newsfeed-*']
+    paths:
+      - '.github/workflows/mena-newsfeed.yml'
+      - 'config/mena-feeds.json'
+      - 'scripts/*_mena.py'
+      - 'test/test_*_mena.py'
+
+permissions:
+  contents: read
+concurrency:
+  group: mena-newsfeed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            config
+            scripts
+            test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check parser and idempotent delivery
+        run: python -B -m unittest discover -s test -p 'test_*_mena.py'
+      - name: Gather the latest publisher metadata
+        run: python -B scripts/collect_mena.py --output "$RUNNER_TEMP/mena.json"
+      - name: Send to GateX and verify private receipt
+        if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+        env:
+          MENA_IMPORT_TOKEN: ${{ secrets.MENA_IMPORT_TOKEN }}
+        run: python -B scripts/publish_mena.py "$RUNNER_TEMP/mena.json"

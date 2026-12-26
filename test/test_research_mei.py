@@ -40,10 +40,10 @@ class MEITest(unittest.TestCase):
         def fetch(url):
             if url == mei.BASE + "sitemap_index.xml":
                 return b"""<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-                    <sitemap><loc>https://mei.edu/publication-sitemap.xml</loc></sitemap>
-                    <sitemap><loc>https://mei.edu/publication-sitemap10.xml</loc></sitemap>
+                    <sitemap><loc>https://mei.edu/research-sitemap.xml</loc></sitemap>
+                    <sitemap><loc>https://mei.edu/research-sitemap10.xml</loc></sitemap>
                     <sitemap><loc>https://other.example/report-sitemap.xml</loc></sitemap></sitemapindex>"""
-            if url == mei.BASE + "publication-sitemap10.xml":
+            if url == mei.BASE + "research-sitemap10.xml":
                 return b"""<urlset><url><loc>https://mei.edu/publication/new/</loc>
                            <lastmod>2026-12-22T18:19:00Z</lastmod></url></urlset>"""
             if url.endswith("xml"):
@@ -59,7 +59,11 @@ class MEITest(unittest.TestCase):
             <nav><a href="/person/other/">Staff</a></nav>
             <main><h1>Report</h1><div>December 14, 2026</div>
             <p><a href="/person/a/">First</a>, <a href="/person/b/">Second</a></p>
+            <menu class="social-anchor-group__items">
+              <li>X</li><li>Facebook</li><li>LinkedIn</li><li>Email</li><li>Print</li>
+            </menu>
             <p>Introduction with <em>italics</em> and context.</p>
+            <p><a href="#top">Back to top</a></p>
             <p><a href="/wp-content/uploads/2026/12/report.pdf#page=1">Read as PDF</a></p>
             <a href="/wp-content/uploads/2026/12/report.pdf">Read the PDF</a>
             <a href="https://other.example/report.pdf">Download PDF</a>
@@ -77,9 +81,12 @@ class MEITest(unittest.TestCase):
     def test_external_not_full_text(self):
         result = parse("""<h1>Comment</h1><div>External Publication</div>
             <div>December 21, 2026</div><a href="/person/writer/">Writer</a>
-            <p>Preview only.</p><a href="https://other.example/">Read More in Outlet</a>
+            <p>Preview only.</p><a href="https://other.example/essay/?utm_source=mei">Read More in Outlet</a>
+            <p>The Middle East Institute (MEI) is an independent, non-partisan institution.</p>
+            <p>Donor details.</p>
             <h3>More Like This</h3><p>Something else</p>""")
         self.assertTrue(result["external"])
+        self.assertEqual(result["external_url"], "https://other.example/essay/")
         self.assertEqual(result["text"], "Preview only.")
         self.assertEqual(result["authors"], ["Writer"])
         self.assertEqual(result["kind"], "analysis")

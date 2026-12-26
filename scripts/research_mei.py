@@ -70,7 +70,8 @@ def _sitemap(records, fetch, missing):
     maps = {}
     for loc in root.findall("./{*}sitemap/{*}loc"):
         m = re.fullmatch(r"https://(?:www\.)?mei\.edu/([a-z]+)-sitemap(\d*)\.xml", loc.text or "")
-        if m and m[1] in missing:
+        # MEI combines these permalink families under its "research" post type.
+        if m and (m[1] == "research" or m[1] in missing):
             maps.setdefault(m[1], []).append((int(m[2] or 1), m[0].split("/")[-1]))
     for pages in maps.values():
         try:
@@ -79,7 +80,9 @@ def _sitemap(records, fetch, missing):
             continue
         for item in page.findall("./{*}url"):
             # lastmod is only a discovery hint. parse() verifies the publication date.
-            _record(records, item.findtext("{*}loc") or "", (item.findtext("{*}lastmod") or "")[:10])
+            href = item.findtext("{*}loc") or ""
+            if any("/" + route + "/" in href for route in missing):
+                _record(records, href, (item.findtext("{*}lastmod") or "")[:10])
 
 
 def discover(fetch, since=None):
@@ -133,26 +136,28 @@ def _header(title):
 def parse(url, soup):
     """MEI combines native long reads with explicitly credited external excerpts."""
     path = urlsplit(url).path
-    title = soup.select_one("main h1, article h1") or soup.find("h1")
+    title = soup.select_one(".research-hero h1") or soup.find("h1")
     if not title or not ARTICLE.fullmatch(path):
         raise ValueError("MEI article heading missing")
     authors, paragraphs, pdfs = [], [], []
     header = " ".join(islice(_header(title), 12))
     external = "external publication" in header.lower()
+    external_url = ""
     date = _published(soup, header)
     for node in title.find_all_next(["h2", "h3", "h4", "h5", "p", "li", "tr", "a", "time", "span", "footer"]):
         if node.name == "footer":
             break
-        if node.find_parent(["nav", "form", "aside", "script", "style", "figcaption"]):
+        if node.find_parent(["menu", "nav", "form", "aside", "script", "style", "figcaption"]):
             continue
         line = " ".join(node.get_text(" ", strip=True).split())
-        if line.lower() in STOP:
+        if line.lower() in STOP or line.startswith("The Middle East Institute (MEI) is an independent"):
             break
-        if not line and node.name not in ("a", "time"):
+        if line.lower() == "back to top" or (not line and node.name not in ("a", "time")):
             continue
         if line.lower() == "external publication" or EXTERNAL.match(line):
             external = True
-            continue
+            if node.name != "a":
+                continue
         if not date and node.name == "time" and not paragraphs:
             date = node.get("datetime", "")[:10]
         if MONTH_DATE.fullmatch(line):
@@ -164,7 +169,15 @@ def parse(url, soup):
                 target = urlsplit(urljoin(url, node.get("href", "")))
             except ValueError:
                 continue
-            if target.scheme != "https" or target.netloc not in HOSTS:
+            if target.scheme != "https":
+                continue
+            if target.netloc not in HOSTS:
+                # A "Read More in …" button credits the original publisher.
+                # Save only a direct link. Never request an external website.
+                if (EXTERNAL.match(line) and not external_url
+                        and re.fullmatch(r"[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", target.netloc)
+                        and not re.search(r"[\x00-\x20\\]", target.path)):
+                    external_url = target._replace(query="", fragment="").geturl()
                 continue
             if target.path.startswith("/person/") and line and not paragraphs and line not in authors:
                 authors.append(line)
@@ -183,4 +196,5 @@ def parse(url, soup):
         paragraphs.append(line)
     return {"title": title.get_text(" ", strip=True), "date": date,
             "authors": authors, "kind": "report" if path.startswith(("/report/", "/policymemo/")) else "analysis",
-            "text": "\n\n".join(paragraphs), "pdfs": pdfs, "external": external}
+            "text": "\n\n".join(paragraphs), "pdfs": pdfs, "external": external,
+            "external_url": external_url}

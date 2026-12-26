@@ -1,8 +1,5 @@
 name: Middle East research
 on:
-  push:
-    branches: ['codex/mideast-research-20261226']
-    paths: ['.github/workflows/middle-east-research.yml', 'scripts/*research*.py']
   schedule:
     # 07:43 Beijing time the following day.
     - cron: '43 23 * * *'
@@ -48,9 +45,8 @@ jobs:
       - name: Collect original publications
         id: collect
         env:
-          DAYS: ${{ inputs.days || (github.event_name == 'push' && '14') || '7' }}
-          CHECK_PDFS: ${{ inputs.verify_pdfs || github.event_name == 'push' }}
-          MEI_RESEARCH_INDEX: ${{ vars.MEI_RESEARCH_INDEX }}
+          DAYS: ${{ inputs.days || '7' }}
+          CHECK_PDFS: ${{ inputs.verify_pdfs || false }}
         run: |
           extra=()
           if [ "$CHECK_PDFS" = "true" ]; then extra+=(--verify-pdfs); fi

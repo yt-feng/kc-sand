@@ -129,30 +129,6 @@ def write_pdfs(folder, links, fetch):
     return attachments, failures
 
 
-def parse_mei_index(raw, today):
-    """Public MEI links only. Never accept body text, HTML or arbitrary URLs from the index."""
-    payload = json.loads(raw)
-    checked = date.fromisoformat(payload["checked"])
-    if not 0 <= (today - checked).days <= 2 or not 0 < len(payload["items"]) <= 50:
-        raise Unavailable("invalid_or_stale_index")
-    fallback = {}
-    for entry in payload["items"]:
-        url = entry["url"]
-        path = urlsplit(url).path
-        published = date.fromisoformat(entry["date"])
-        pdfs = entry.get("pdfs", [])
-        if (not allowed(url, research_mei.HOSTS) or not research_mei.ARTICLE.fullmatch(path)
-                or published > today or not entry["title"].strip() or len(entry["title"]) > 400
-                or any(not allowed(pdf, research_mei.HOSTS)
-                       or not re.fullmatch(r"/wp-content/uploads/\d{4}/\d{2}/[^/]+\.pdf", urlsplit(pdf).path, re.I)
-                       for pdf in pdfs)):
-            raise Unavailable("invalid_index_entry")
-        fallback[url] = dict(title=entry["title"].strip(), authors=entry.get("authors", []),
-                             date=published.isoformat(), text="", pdfs=pdfs, external=True,
-                             kind="report" if path.startswith(("/report/", "/policymemo/")) else "analysis")
-    return fallback
-
-
 def parse_page(module, url, fetch):
     page = BeautifulSoup(fetch(url), "html.parser", from_encoding="utf-8")
     article = module.parse(url, page)
@@ -174,59 +150,42 @@ def store_article(parent, url, article, fetch):
     item.update(url=url, folder=folder.relative_to(parent.parent).as_posix(), html_chars=len(text),
                 html_status="body" if full else "excerpt" if text else "unavailable",
                 pdfs=pdfs, pdf_links=article["pdfs"], pdf_errors=errors,
-                source=article.get("source", "publisher"))
+                external_url=article.get("external_url", ""))
     if text:
         (folder / ("article.txt" if full else "excerpt.txt")).write_text(text + "\n")
     (folder / "metadata.json").write_text(json.dumps(item, indent=2, ensure_ascii=False) + "\n")
     return item
 
 
-def collect(name, root, today, since, *, fetch=None, verify=False, index=""):
+def collect(name, root, today, since, *, fetch=None, verify=False):
     module = SOURCES[name]
     fetch = fetch or fetcher(module.HOSTS)
     status = dict(source=name, discovery="live", items=[], errors=[], outside_window=0)
     errors = status["errors"]
-    candidates, fallback = [], {}
-    if name == "mei" and index:
-        try:
-            fallback = parse_mei_index(index, today)
-        except Exception as exc:
-            status["index_error"] = code(exc)
+    candidates = []
     try:
         candidates = module.discover(fetch, since=since.isoformat())
         if not candidates:
             raise Unavailable("empty_index")
     except Exception as exc:
         status["discovery_error"] = code(exc)
-        status["discovery"] = "supplement" if fallback else "failed"
-        if not fallback:
-            errors.append("discovery")
-    urls = list(dict.fromkeys([*candidates, *fallback]))
+        status["discovery"] = "failed"
+        errors.append("discovery_" + code(exc))
+    urls = list(dict.fromkeys(candidates))
     if len(urls) > 60:
         errors.append("candidate_limit")
     status["candidates"] = len(urls)
-    blocked = False
     for url in urls[:60]:
         try:
             if not allowed(url, module.HOSTS):
                 raise Unavailable("invalid_url")
-            try:
-                if blocked and url in fallback:
-                    raise Unavailable("http_403")
-                article = parse_page(module, url, fetch)
-            except Exception as exc:
-                if url not in fallback:
-                    raise
-                blocked = code(exc) == "http_403"
-                article = dict(fallback[url], source="supplement")
+            article = parse_page(module, url, fetch)
             published = date.fromisoformat(article["date"])
             if published > today:
                 raise Unavailable("future_date")
             if published < since:
                 status["outside_window"] += 1
                 continue
-            if url in fallback and not article["pdfs"]:
-                article["pdfs"] = fallback[url]["pdfs"]
             item = store_article(root / name, url, article, fetch)
             status["items"].append(item)
             if item["pdf_errors"]:
@@ -235,12 +194,14 @@ def collect(name, root, today, since, *, fetch=None, verify=False, index=""):
                 errors.append("short_body")
         except Exception as exc:
             errors.append(code(exc))
+            status.setdefault("failed_items", []).append({"url": url, "error": code(exc)})
     if verify and name in CONTROLS:
         try:
             url = CONTROLS[name]
             control = parse_page(module, url, fetch)
             sample = store_article(root / "controls" / name, url, control, fetch)
             status["pdf_check"] = len(sample["pdfs"])
+            status["control"] = sample
             if not sample["pdfs"]:
                 errors.append("pdf_check_failed")
         except Exception as exc:
@@ -265,7 +226,8 @@ def write_reports(root, results, today, since):
         msg = ", ".join(sorted(set(result["errors"]))) or "—"
         summary.append(f"|{result['source']}|{result['discovery']}|{len(entries)}|{bodies}|{files}|{limited}|{msg}|")
         good &= not result["errors"]
-        lines.append(f"\n## {result['source']} · {result['discovery']}\n")
+        label = {"mecouncil": "ME Council", "agsi": "AGSI", "mei": "美国 MEI"}[result["source"]]
+        lines.append(f"\n## {label} · {len(entries)} 篇 · 网页正文 {bodies} 篇 · 原版 PDF {files} 份\n")
         for it in entries:
             folder = it["folder"]
             label = "研报" if it["kind"] == "report" else "分析"
@@ -278,11 +240,18 @@ def write_reports(root, results, today, since):
                 links.append(f"[原版 PDF · {pdf['pages']} 页]({folder}/{pdf['file']})")
                 if pdf.get("text"):
                     links.append(f"[PDF 提取文字]({folder}/{pdf['text']})")
+            if it["external_url"]:
+                links.append(f"[外部刊物]({it['external_url']})")
             if len(links) == 1:
                 links.append("仅链接")
             lines.append(f"- {it['date']} · {label}　{it['title']}　" + " · ".join(links))
+        if not entries:
+            lines.append("本期没有取得记录。" if result["errors"] else "该栏目在本期窗口内没有新文章。")
         if "pdf_check" in result:
-            lines.append(f"\n历史附件抽检另存于 controls/{result['source']}，不计入当期。")
+            control = result["control"]
+            for pdf in control["pdfs"]:
+                lines.append(f"\n历史附件抽检（不计入当期）　{control['date']}　"
+                             f"[{control['title']}]({control['folder']}/{pdf['file']})")
             checks.append(f"\n{result['source']} historical PDF check (excluded): {result['pdf_check']}\n")
     (root / "index.md").write_text("\n".join(lines) + "\n")
     (root / "index.json").write_text(json.dumps(dict(start=str(since), end=str(today), sources=results),
@@ -306,8 +275,7 @@ def main():
     today = datetime.now(timezone.utc).date()
     since = today - timedelta(days=args.days-1)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(collect, name, root, today, since, verify=args.verify_pdfs,
-                               index=os.environ.get("MEI_RESEARCH_INDEX", "")) for name in SOURCES]
+        futures = [pool.submit(collect, name, root, today, since, verify=args.verify_pdfs) for name in SOURCES]
         results = [f.result() for f in futures]
     return 0 if write_reports(root, results, today, since) else 1
 

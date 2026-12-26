@@ -69,7 +69,7 @@ def partition(items, count):
     groups, sizes = [[] for _ in range(count)], [0] * count
 
     def weight(item):
-        return max(len(item["text"]), 2600 * sum(x["pages"] for x in item["pdfs"]))
+        return len(item["text"])
 
     for item in sorted(items, key=weight, reverse=True):
         i = sizes.index(min(sizes))
@@ -101,12 +101,42 @@ def prepare(store, run, root):
             for pdf in item["pdfs"]:
                 pdf["raw"] = base64.b64encode((folder / pdf["file"]).read_bytes()).decode()
             items.append(item)
-    count = min(6, (len(items) + 3) // 4)
+    print("Sources", len(seen), "unprocessed", len(items), "URL-set", sha("\n".join(sorted(seen))))
+    stage(store, run, items)
+
+
+def sections(text, limit=15500):
+    values = []
+    for para in re.split(r"\n\s*\n", text.strip()):
+        if values and len(values[-1]) + len(para) + 2 <= limit:
+            values[-1] += "\n\n" + para
+        else:
+            values.append(para)
+    return values
+
+
+def stage(store, run, items):
+    units = []
+    for item in items:
+        read_pdfs(store, item)
+        text = item["text"].replace("\\- ", "• ")
+        if item["text_source"] == "mineru":
+            # A PDF's original title and the author's name are in the masthead.
+            rows = text.split("\n\n")
+            simple = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+            for idx, row in enumerate(rows[:4]):
+                if simple(row) == simple(item["title"]):
+                    rows = rows[idx+1:]
+                    break
+            text = "\n\n".join(rows)
+        segments = sections(text)
+        for n, segment in enumerate(segments):
+            units.append(dict(item, ordinal=n, segments=len(segments), text=segment))
+    count = min(len(units), 12, (sum(len(i["text"]) for i in units) + 33999) // 34000)
     shards = list(range(count))
-    for i, group in enumerate(partition(items, count)):
+    for i, group in enumerate(partition(units, count)):
         store.put(f"runs/{run}/source/{i}", group)
     store.put(f"runs/{run}/manifest", {"shards": shards, "count": len(items)})
-    print("Sources", len(seen), "unprocessed", len(items), "URL-set", sha("\n".join(sorted(seen))))
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as handle:
             print("shards=" + json.dumps(shards), file=handle)
@@ -142,19 +172,18 @@ def read_pdfs(store, item):
 
 
 def translate(store, run, shard):
-    from scripts.research_mt import Translator, REVISION
+    from scripts.research_hy import Translator, REVISION
     engine = None
     group = store.get(f"runs/{run}/source/{shard}")
     if not group:
         raise ValueError("Missing translation input")
     for n, item in enumerate(group):
-        read_pdfs(store, item)
-        key = "mt/v1/" + sha("\n".join([REVISION, item["title"], item["text"]]))
+        key = "mt/hy1/" + sha("\n".join([REVISION, item["title"], item["text"]]))
         result = store.get(key)
         if not result:
             engine = engine or Translator()
             result = engine.translate([item["title"], item["text"]])
-            if not all(re.search("[一-鿿]", part) for part in result):
+            if not re.search("[一-鿿]", result[1]) or not result[0].strip():
                 raise ValueError("Missing Chinese translation")
             store.put(key, result)
         item["zh_title"], item["zh_text"] = result
@@ -198,6 +227,20 @@ grid-template-columns:30% 1fr;gap:20px;border-bottom:1px solid #ddd;padding:18px
 </style><body>{body}</body></html>'''
 
 
+def combine(units):
+    by_id = {}
+    for unit in units:
+        by_id.setdefault(unit["uid"], []).append(unit)
+    items = []
+    for group in by_id.values():
+        group.sort(key=lambda u: u["ordinal"])
+        first = group[0]
+        if [u["ordinal"] for u in group] != list(range(first["segments"])):
+            raise ValueError("Incomplete document")
+        items.append(dict(first, zh_text="\n\n".join(u["zh_text"] for u in group)))
+    return items
+
+
 def bundle(store, run, root):
     from html import escape
     from scripts.research_layout import render, cover, SOURCES
@@ -207,6 +250,7 @@ def bundle(store, run, root):
     items = []
     for shard in manifest["shards"]:
         items.extend(store.get(f"runs/{run}/zh/{shard}") or [])
+    items = combine(items)
     if not items or len(items) != manifest["count"] or len({i["uid"] for i in items}) != len(items):
         raise ValueError("Incomplete or duplicate input")
     items.sort(key=lambda item: item["date"], reverse=True)
@@ -217,7 +261,11 @@ def bundle(store, run, root):
     rows = [f"<small>中东研究　 /　 中文机译</small><h1>{name}</h1><p>收录 {len(items)} 篇　·　按原文发布日期排序</p>"]
     for n, item in enumerate(items, 1):
         uid = item["uid"]
-        title = titles.get(uid[:10]) or item["zh_title"]
+        if titles.get(uid[:10]):
+            item["title_lines"] = titles[uid[:10]].split("|")
+            title = "".join(item["title_lines"])
+        else:
+            title = item["zh_title"]
         item["zh_title"] = title
         base = f'{n:02d}-{item["source"]}-{item["date"]}'
         folder = root / base
@@ -227,6 +275,10 @@ def bundle(store, run, root):
         articles = render(item, max_bytes=18_000)
         preview = ['<a href="../index.html">← 返回目录</a><br><br><img src="cover.jpg" alt=""><br>']
         for part, article in enumerate(articles, 1):
+            if len(articles) > 1:
+                numbered = dict(item, sequence=f"{part}/{len(articles)}")
+                image = cover(numbered, folder / f"part-{part}.jpg")
+                encoded = base64.b64encode(image.read_bytes()).decode()
             article.update(key=f"{uid}-{part}", cover_b64=encoded)
             if item["text_source"] == "external":
                 article.update(content_source_url=item["external_url"])

@@ -171,10 +171,20 @@ def _confirm(api, store, path, state):
             raise DraftError("add_unconfirmed")
     media = _required(state, "media_id")
     if state["status"] == "accepted":
-        rows = _news(api.post("draft/get", {"media_id": media}))
-        if len(rows) != len(expected) or any(
-                _fingerprint(row) != e["fingerprint"] or row.get("thumb_media_id") != e["thumb"]
-                for row, e in zip(rows, expected)):
+        for delay in (0, 2, 5):
+            if delay:
+                time.sleep(delay)
+            try:
+                rows = _news(api.post("draft/get", {"media_id": media}))
+            except DraftError as exc:
+                if exc.code in {40007, "incomplete_readback"} and delay < 5:
+                    continue
+                raise
+            if len(rows) == len(expected) and all(
+                    _fingerprint(row) == entry["fingerprint"] and row.get("thumb_media_id") == entry["thumb"]
+                    for row, entry in zip(rows, expected)):
+                break
+        else:
             raise DraftError("readback_mismatch")
         state = dict(state, status="verified")
         store.put(path, state)

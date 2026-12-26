@@ -179,7 +179,12 @@ def _font(size, bold=False):
     raise RuntimeError("Install fonts-noto-cjk to create Chinese covers")
 
 
-def _title_lines(title):
+def _title_lines(title, preferred=None):
+    if preferred and len(preferred) <= 3 and "".join(preferred) == title:
+        for size in range(68, 34, -2):
+            font = _font(size, True)
+            if all(line and font.getlength(line) <= 540 for line in preferred):
+                return font, preferred
     # Keep all lettering within the centered 600px square as well as the wide crop.
     for size in range(68, 34, -2):
         font = _font(size, True)
@@ -279,11 +284,13 @@ def cover(item, path):
     if item.get("historical"):
         label = "往期" + label
     title = _fit(_plain(item["zh_title"]), 35)
-    font, lines = _title_lines(title)
+    font, lines = _title_lines(title, item.get("title_lines"))
     for n, line in enumerate(lines):
         y = round(264 + (n - (len(lines)-1)/2) * font.size * 1.32)
         draw.text((705,y),line,font=font,fill="#FFF9EB",anchor="mm")
     stamp = f"{code}   /   {label}   /   {item['date'].replace('-', ' . ')}"
+    if item.get("sequence"):
+        stamp += "   /   " + item["sequence"]
     draw.text((705,436), stamp, font=_font(24), fill="#FFF4D9", anchor="mm")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

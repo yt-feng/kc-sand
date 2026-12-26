@@ -84,6 +84,9 @@ def prepare(store, run, root):
     for source in index["sources"]:
         entries = source["items"] + ([source["control"]] if "control" in source else [])
         for item in entries:
+            if item.get("pdf_errors") or (not item["pdfs"] and item["html_status"] != "body"
+                                           and not item.get("external_url")):
+                continue
             if item["url"] in seen:
                 continue
             seen.add(item["url"])
@@ -96,11 +99,15 @@ def prepare(store, run, root):
             full = external(item) if item.get("external_url") else ""
             page = folder / ("article.txt" if item["html_status"] == "body" else "excerpt.txt")
             item["text"] = full or (page.read_text().strip() if page.exists() else "")
+            if not item["text"] and not item["pdfs"]:
+                continue
             if full:
                 item.update(html_status="body", text_source="external")
             for pdf in item["pdfs"]:
                 pdf["raw"] = base64.b64encode((folder / pdf["file"]).read_bytes()).decode()
             items.append(item)
+    if not seen and any(source.get("errors") for source in index["sources"]):
+        raise ValueError("No complete source records")
     print("Sources", len(seen), "unprocessed", len(items), "URL-set", sha("\n".join(sorted(seen))))
     stage(store, run, items)
 
@@ -253,7 +260,7 @@ def bundle(store, run, root):
     items = combine(items)
     if not items or len(items) != manifest["count"] or len({i["uid"] for i in items}) != len(items):
         raise ValueError("Incomplete or duplicate input")
-    items.sort(key=lambda item: item["date"], reverse=True)
+    items.sort(key=lambda item: (item["date"], item["uid"]), reverse=True)
     titles = json.loads(os.getenv("SAND_EDITORIAL_TITLES") or "{}")
     output, index = [], []
     name = "旅客马爷爷 · 中东观察"
@@ -313,6 +320,15 @@ def publish(store, run):
     groups = store.get(f"runs/{run}/articles")
     if not groups:
         raise ValueError("Missing draft payload")
+    # Keep the exact partition boundaries across interrupted deliveries even
+    # if next day's copy of the same URL was edited by the publisher.
+    for group in groups:
+        key = "editions/" + group["uid"]
+        original = store.get(key)
+        if original:
+            group["articles"] = original
+        else:
+            store.put(key, group["articles"])
     articles = [a for group in groups for a in group["articles"]]
     result = deliver(articles, store)
     for group in groups:

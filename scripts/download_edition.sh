@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads a private Chinese edition. No decrypted files are written to git.
 set -euo pipefail
-repo=yt-feng/rpt_edit
+repo=${EDITION_REPO:-$(gh variable get SAND_EDITIONS_REPO -R yt-feng/kc-sand)}
 base=${EDITION_DIR:-"$HOME/Documents/kc-sand/zh"}
 key=${RESEARCH_KEY:-"$HOME/.config/kc-sand/research.agekey"}
 umask 077
@@ -12,13 +12,13 @@ attempt=$(gh api "repos/$repo/actions/runs/$run" --jq 'select(.path==".github/wo
 [[ "$attempt" =~ ^[0-9]+$ ]] || { echo "Expected a completed research run" >&2; exit 1; }
 mkdir -p "$base"
 dest="$base/$run-$attempt"
-if [[ -s "$dest/index.json" ]]; then echo "$dest/index.md"; exit 0; fi
+if [[ -s "$dest/index.json" ]]; then echo "$dest/index.html"; exit 0; fi
 [[ ! -e "$dest" ]] || { echo "Destination already exists" >&2; exit 1; }
 tmp=$(mktemp -d "$base/.download-XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 gh run download "$run" -R "$repo" -n "sand-zh-$run-$attempt" -D "$tmp"
 age --decrypt -i "$key" -o "$tmp/translations.zip" "$tmp/translations.zip.age"
 python3 -m zipfile -e "$tmp/translations.zip" "$tmp/book"
-test -s "$tmp/book/index.json" && test -s "$tmp/book/index.md" || exit 1
+test -s "$tmp/book/index.json" && test -s "$tmp/book/index.html" || exit 1
 mv "$tmp/book" "$dest"
-echo "$dest/index.md"
+echo "$dest/index.html"

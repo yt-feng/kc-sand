@@ -124,6 +124,11 @@ def _clean(source: str, value: str) -> str:
     if value.startswith(("“", '"')) and value.endswith(("”", '"')) and source[0] not in '“"':
         value = value[1:-1].strip()
     words = re.findall(r"[A-Za-z]{2,}", re.sub(r"https?://\S+", "", source))
+    # Only a completed, unchanged proper name or reference may be kept in Latin.
+    # Never let this exception hide an empty result or a decoder cut-off.
+    name = len(words) <= 7 and all(w[0].isupper() or w in {"al", "bin", "ibn", "de"} for w in words)
+    if value and value == source and not HAN.search(value) and (name or re.search(r"https?://\S+", source)):
+        return source
     if (not value or re.search(r"<(?:/?think|\|[^>]*\|)>", value)
             or len(value) > max(100, len(source) * 2)
             or (len(words) >= 3 and not HAN.search(value))
@@ -214,9 +219,6 @@ class Translator:
             except ValueError:
                 continue
         if len(source) < 160:
-            # Names, institutional abbreviations and bibliographic entries can be Latin-only.
-            if len(source.split()) <= 7 or re.search(r"https?://", source):
-                return source
             raise RuntimeError("Hy-MT2 output failed completeness checks")
         left, right = _split(source)
         return self._translate(left.strip()) + self._translate(right.strip())

@@ -99,3 +99,16 @@ Offline tests use Python 3.12 with `scripts/research-requirements.txt` installed
 ```bash
 python -B -m unittest discover -s test -p 'test_research*.py'
 ```
+
+## Simplified Chinese editions
+
+The publishing workflow in the editing repository checks out a pinned revision of these scripts. It runs at 00:12 UTC (08:12 Beijing time) with an overlapping seven-day window. The original research archive above continues independently.
+
+- Only new source URLs advance to translation. PDF bytes are verified before extraction via the shared MinerU task ledger. A PDF content hash identifies a reusable extraction. A public excerpt stays labeled as an excerpt unless a matching original is available.
+- GitHub-hosted Linux runners translate paragraphs using a checksum-pinned Tencent Hy-MT2 model and llama.cpp. No paid translation API is involved. The model and the inference process run on the same hosted worker. The articles are assembled in source order and checked for missing sections.
+- An encrypted handoff separates translation and image creation from the fixed-IP uploader. The latter receives the account secrets only for the official draft interface. It checks returned titles, visible content, source links and covers. A saved receipt survives later manual edits or deletions. A pending request with an uncertain outcome must be reconciled before a new submission.
+- The manual preview option stops before delivery. A previous translation run ID can be supplied to rebuild the edition and reconcile its drafts. The initial option adds the two historical reports to a 14-day backfill. No mass send or public release is performed.
+
+Use `bash scripts/download_edition.sh RUN_ID` to download and open the index path printed by the script. Omit the ID to look for a recent main-branch edition. The helper uses the existing research age identity and stores private files under `~/Documents/kc-sand/zh/`. The repository variable `SAND_EDITIONS_REPO` identifies the publishing repository. Set `EDITION_REPO` or `EDITION_DIR` to override the repository or the download location.
+
+For offline coverage, install `scripts/research-requirements.txt`, Pillow and CJK fonts. Set `RPT_SCRIPTS` to the editing repository's scripts directory to include its ledger fixture. Run `python -B -m unittest discover -s test -p 'test_*research*.py'`. Model inference is guarded separately and runs only on hosted Linux workers.

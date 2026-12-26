@@ -1,0 +1,36 @@
+name: Middle East research
+on:
+  push:
+    branches: ['codex/mideast-research-20261226']
+    paths: ['.github/workflows/middle-east-research.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check official publication layouts
+        run: |
+          set -eu
+          mkdir samples
+          while read -r name url; do
+            curl --fail --silent --show-error --compressed -w "$name %{response_code} %{size_download}\\n" -o "samples/$name.html" --max-time 16 "$url" || true
+            sleep 0.45
+          done <<'LIST'
+          reports https://mei.edu/reports/
+          pubs https://mei.edu/research-commentary-publications/
+          sitemap https://mei.edu/sitemap_index.xml
+          report https://mei.edu/report/mena-energy-recap-q3-2026-the-short-term-becomes-structural/
+          full https://mei.edu/publication/recalibrating-the-gulf-economic-model-after-iran-different-vulnerabilities-in-the-quest-for-strategic-security/
+          analysis https://mei.edu/publication/what-to-reasonably-expect-from-the-new-congress-on-us-middle-east-policy/
+          mec https://mecouncil.org/publications/
+          agsi https://agsi.org/analysis/
+          LIST
+          if ! command -v age; then sudo apt-get install -y age; fi
+          tar -czf - samples | age -r "${{ vars.RESEARCH_AGE_RECIPIENT }}" -o samples.age
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-sample
+          path: samples.age
+          retention-days: 1
